@@ -121,9 +121,25 @@
 
     /* videos/ পাথের ফাইল সরাসরি <video> ট্যাগে চলবে — openVideo-তে বিদ্যমান "blob:" শাখা সেটি সামলায় */
     var origOpen = window.openVideo;
+    /* videos.js-এ নাম না থাকলেও ভিডিও কিটের নিয়মমাফিক নাম (videos/video_cN_K.mp4) সরাসরি চেষ্টা করা হয় */
+    function conventionalFile(unitKey) {
+        var P = window.PAGE || {}, keys = P.unitKeys || [], i = keys.indexOf(unitKey);
+        return (i >= 0 && P.mod) ? 'videos/video_c' + P.mod + '_' + (i + 1) + '.mp4' : '';
+    }
+    function showVideoProblem(path) {
+        var vid = document.getElementById('directVideoPlayer'), h = document.getElementById('videoEmptyHint');
+        if (vid) { vid.style.display = 'none'; }
+        if (!h) return;
+        var online = /^https?:/.test(location.protocol) && !/^(localhost|127\.)/.test(location.hostname);
+        h.innerHTML = 'এই ইউনিটের ভিডিও ফাইলটি পাওয়া যায়নি।<br><span style="font-size:.9em;opacity:.85">খোঁজা হয়েছে: ' + location.pathname.replace(/[^\/]*$/, '') + path + '</span><br><br>' +
+            (online ? 'ভিডিওগুলো আপনার কম্পিউটারে তৈরি হয়েছে। অনলাইন সাইটে দেখতে প্রতিটি মডিউল ফোল্ডারের <b>videos</b> ফোল্ডার ও <b>videos.js</b> ফাইলটিও আপলোড করুন।'
+                    : 'video-kit দিয়ে এই ইউনিটের ভিডিও এখনও তৈরি হয়নি, অথবা video-kit ফোল্ডারটি অন্য প্রজেক্ট ফোল্ডারে ছিল। অথবা উপরের "সেন্ট্রাল ট্রেইনার ভিডিও ম্যানেজার" থেকে YouTube/Drive লিংক দিন।');
+        h.style.display = 'flex';
+    }
     window.openVideo = function (src, title, unitKey) {
         var saved = unitKey ? window.getSavedTrainerUrl(unitKey) : '';
         var raw = (saved || src || '').trim();
+        if (!raw && unitKey) raw = conventionalFile(unitKey);
         if (/^videos\//.test(raw) || /\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(raw)) {
             if (unitKey) window.currentActiveUnit = unitKey;
             var iframe = document.getElementById('videoPlayerFrame');
@@ -131,7 +147,7 @@
             document.getElementById('videoModalTitle').innerText = title + ' [সেভড ট্রেইনার ভিডিও]';
             var _tv = document.getElementById('trainerVideoUrlInput'); if (_tv) _tv.value = (DATA[unitKey] && DATA[unitKey].type === 'link') ? DATA[unitKey].url : '';
             iframe.style.display = 'none'; iframe.src = ''; var _h = document.getElementById('videoEmptyHint'); if (_h) _h.style.display = 'none';
-            vid.style.display = 'block'; vid.src = raw; vid.play().catch(function () {});
+            vid.style.display = 'block'; vid.onerror = function () { showVideoProblem(raw); }; vid.src = raw; vid.play().catch(function () {});
             document.getElementById('videoModal').classList.add('active');
             document.body.style.overflow = 'hidden';
             return;

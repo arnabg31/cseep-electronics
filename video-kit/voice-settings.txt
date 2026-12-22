@@ -8,7 +8,7 @@
 #
 # pitch দিয়ে কণ্ঠ একটু চড়া/ভারী করা যায়: যেমন -5Hz (একটু ভারী), +5Hz (একটু চড়া), +0Hz (স্বাভাবিক)
 
-female = tanishaa
+female = nabanita
 male = bashkar
 female_pitch = +0Hz
 male_pitch = +0Hz

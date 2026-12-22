@@ -137,7 +137,7 @@ function openVideo(videoSource, title, unitKey) {
 function closeVideoModal() {
     var iframe = document.getElementById('videoPlayerFrame');
     var vid = document.getElementById('directVideoPlayer');
-    iframe.src = ""; vid.pause(); vid.removeAttribute('src');
+    iframe.src = ""; vid.onerror = null; vid.pause(); vid.removeAttribute("src");
     document.getElementById('videoModal').classList.remove('active');
     document.body.style.overflow = '';
 }
