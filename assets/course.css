@@ -287,3 +287,25 @@ a.card.m1{--acc:#15803d}a.card.m2{--acc:#be185d}a.card.m3{--acc:#a16207}a.card.m
 #installBox{grid-column:1/-1;margin:0 auto 4px;width:100%;max-width:720px;padding:12px 16px;border-radius:12px;background:var(--surface);border:1.5px solid var(--teal-d);text-align:center;display:none;font-size:15px;line-height:1.6}
 #installBtn{display:none;background:var(--teal-d);color:#ffffff;border:0;border-radius:10px;padding:10px 18px;font-size:16px;font-weight:800;font-family:inherit;cursor:pointer}
 @media (max-width:480px){a.card .go{align-self:stretch;text-align:center}}
+
+/* ---------- নতুন: সেশনের বিস্তারিত পাঠ (খোলা/বন্ধ কার্ড) ও সাধারণ বিষয়বস্তু ---------- */
+.sess-list{display:flex;flex-direction:column;gap:.8rem}
+details.sess{background:var(--surface);border:1.5px solid var(--line);border-left:6px solid var(--teal-d);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+.t-P details.sess,details.sess.t-P{border-left-color:var(--violet)}
+details.sess>summary{list-style:none;cursor:pointer;padding:.85rem 1.2rem;display:flex;align-items:center;gap:.9rem;font-weight:700;font-size:1.1rem;line-height:1.5}
+details.sess>summary::-webkit-details-marker{display:none}
+details.sess>summary .s-no{flex:none;font-weight:800;color:var(--teal);min-width:3.4em}
+details.sess>summary .s-title{flex:1;min-width:0}
+details.sess>summary .s-hr{flex:none;font-size:.92rem;color:var(--peach);font-weight:700;white-space:nowrap}
+details.sess>summary::after{content:"▾";flex:none;font-size:1.2rem;color:var(--muted);transition:transform .2s}
+details.sess[open]>summary::after{transform:rotate(180deg)}
+details.sess[open]>summary{border-bottom:1.5px solid var(--line-soft);background:var(--surface-2)}
+.rich{padding:1rem 1.3rem 1.2rem;display:flex;flex-direction:column;gap:.75rem;font-size:1.08rem;line-height:1.85}
+.rich p{font-weight:500}
+.rich ul,.rich ol{padding-left:1.5rem;display:flex;flex-direction:column;gap:.3rem;font-weight:500}
+.rich .note-box,.rich .warn-box,.rich .activity-box,.rich .out-box{font-size:1.02rem;padding:.8rem 1.1rem}
+.rich h5{font-size:1.15rem;color:var(--peach);font-weight:800;margin-top:.3rem}
+.sess-tools{display:flex;gap:.6rem;flex-wrap:wrap}
+.sess-tools button{font-family:inherit;font-size:.95rem;font-weight:700;padding:.35rem .9rem;border-radius:8px;border:1.5px solid var(--line);background:var(--surface-2);color:var(--text);cursor:pointer}
+.sess-tools button:hover{background:var(--teal-d);color:#fff;border-color:var(--teal-d)}
+.purpose{font-size:1.1rem;font-weight:500;line-height:1.85;margin:.2rem 0 .6rem}
