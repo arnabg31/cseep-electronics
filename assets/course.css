@@ -271,7 +271,7 @@ table.m3-table{width:100%;border-collapse:separate;border-spacing:0;background:v
 .home .stats{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:1rem}
 .home .stat{background:var(--surface);border:1.5px solid var(--line);border-radius:14px;padding:1rem 1.2rem;text-align:center}
 .home .stat b{display:block;font-size:1.9rem;font-weight:800;color:var(--teal);line-height:1.2}
-.home .stat:nth-child(2) b{color:var(--violet)}.home .stat:nth-child(3) b{color:var(--peach)}.home .stat:nth-child(4) b{color:var(--amber)}
+.home .stat b,.home .stat b .d1{color:var(--teal-dd)}
 .home .stat .d1{font-family:inherit;font-size:1em;font-weight:800}
 .home .stat span{font-size:1rem;font-weight:700;color:var(--muted)}
 a.card{--acc:var(--teal-d);display:flex;flex-direction:column;gap:.65rem;background:var(--surface);border:1.5px solid var(--line);border-top:6px solid var(--acc);border-radius:16px;padding:1.6rem;text-decoration:none;color:inherit;box-shadow:var(--shadow);transition:transform .15s,box-shadow .15s,border-color .15s;position:relative;overflow:hidden}
@@ -309,3 +309,22 @@ details.sess[open]>summary{border-bottom:1.5px solid var(--line-soft);background
 .sess-tools button{font-family:inherit;font-size:.95rem;font-weight:700;padding:.35rem .9rem;border-radius:8px;border:1.5px solid var(--line);background:var(--surface-2);color:var(--text);cursor:pointer}
 .sess-tools button:hover{background:var(--teal-d);color:#fff;border-color:var(--teal-d)}
 .purpose{font-size:1.1rem;font-weight:500;line-height:1.85;margin:.2rem 0 .6rem}
+
+/* ---------- পাঠভিত্তিক বিস্তারিত (মডিউল ১) ---------- */
+.lo-obj{font-size:1.08rem;font-weight:600;line-height:1.85}
+.topic-list{display:flex;flex-direction:column;gap:.8rem}
+.topic-hint{font-size:1rem;font-weight:700;color:var(--muted)}
+details.topic{background:var(--surface);border:1.5px solid var(--line);border-left:6px solid var(--teal-d);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+details.topic.p{border-left-color:var(--violet)} details.topic.p .tp-no{background:var(--violet)} details.topic.p>summary::after{color:var(--violet)}
+details.topic>summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .9rem;padding:.95rem 1.2rem;font-weight:700;touch-action:manipulation}
+details.topic>summary::-webkit-details-marker{display:none}
+details.topic>summary::after{content:"▾";margin-left:auto;font-size:1.3rem;color:var(--teal);transition:transform .2s}
+details.topic[open]>summary::after{transform:rotate(180deg)}
+details.topic>summary:hover,details.topic>summary:focus-visible{background:var(--surface-2);outline:none}
+.tp-no{background:var(--teal-d);color:#fff;border-radius:8px;padding:.05rem .6rem;font-size:1rem;font-weight:800;white-space:nowrap}
+.tp-title{flex:1 1 18rem;font-size:1.12rem;color:var(--text);line-height:1.55}
+.tp-time{font-size:.95rem;color:var(--peach);font-weight:800;white-space:nowrap}
+.tp-body{padding:.3rem 1.3rem 1.3rem;display:flex;flex-direction:column;gap:.9rem;border-top:1.5px solid var(--line-soft)}
+.tp-body p{font-size:1.1rem;font-weight:500;line-height:1.9;margin-top:.6rem}
+.tp-body .note-box,.tp-body .activity-box{font-size:1.04rem}
+.tp-body .note-box strong{color:#854d0e}

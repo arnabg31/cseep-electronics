@@ -17,12 +17,36 @@
 
 দরকার: Python 3.8+ এবং ইন্টারনেট সংযোগ। প্রথমবার:  pip install edge-tts
 """
-import argparse, asyncio, hashlib, json, os, re, sys
+import os, argparse, asyncio, hashlib, json, os, re, sys
 
 VOICE_NAMES = {'nabanita': 'bn-BD-NabanitaNeural', 'tanishaa': 'bn-IN-TanishaaNeural',
                'bashkar': 'bn-IN-BashkarNeural', 'pradeep': 'bn-BD-PradeepNeural'}
 VOICES = {'female': VOICE_NAMES['nabanita'], 'male': VOICE_NAMES['bashkar']}
 PITCH = {}
+
+
+def load_script_json(path):
+    """এডিট করা স্ক্রিপ্ট ফাইল পড়া — লেখার ভেতরে Enter/Tab থাকলেও চলবে; ভুল হলে কোথায় ভুল তা বাংলায় দেখায়"""
+    import json, re, sys
+    raw = open(path, encoding='utf-8-sig').read()
+    try:
+        data = json.loads(raw, strict=False)
+    except json.JSONDecodeError as e:
+        lines = raw.splitlines()
+        bad = lines[e.lineno - 1] if 0 < e.lineno <= len(lines) else ''
+        lo = max(0, e.colno - 60)
+        print('\n⚠️ ' + os.path.basename(str(path)) + ' ফাইলে এডিট করার সময় একটি ভুল হয়েছে।')
+        print(f'   লাইন {e.lineno}, অক্ষর {e.colno} এর কাছে:')
+        print('   …' + bad[lo:e.colno + 40] + '…')
+        print('   সাধারণ কারণ: লেখার ভেতরে " (ডাবল কোট) চিহ্ন দেওয়া, বা লেখার শেষের " ও , মুছে যাওয়া।')
+        print('   লেখার ভেতরে উদ্ধৃতি দিতে " এর বদলে ‘ ’ বা “ ” ব্যবহার করুন। ভুলটি ঠিক করে সেভ করে আবার চালান।')
+        sys.exit(1)
+    def clean(x):
+        if isinstance(x, str): return re.sub(r'\s*[\r\n\t]+\s*', ' ', x).strip()
+        if isinstance(x, list): return [clean(i) for i in x]
+        if isinstance(x, dict): return {k: clean(v) for k, v in x.items()}
+        return x
+    return clean(data)
 
 def load_voice_settings(here, a):
     """voice-settings.txt (Notepad-এ বদলানো যায়) + --female/--male দিয়ে কণ্ঠ ঠিক করা"""
@@ -65,7 +89,7 @@ def main():
     if not os.path.isdir(os.path.join(root, 'cce-module1')):
         print('⚠️ voiceover-kit ফোল্ডারটি প্রজেক্ট ফোল্ডারের (যেখানে index.html ও cce-module1 আছে) ভেতরে রাখুন।'); sys.exit(1)
 
-    items = json.load(open(os.path.join(here, 'scripts.json'), encoding='utf-8'))
+    items = load_script_json(os.path.join(here, 'scripts.json'))
     if a.only: items = [i for i in items if i['folder'] == f'cce-module{a.only}']
     if a.file:
         want = {x.strip().replace('\\', '/').split('/')[-1] for x in a.file.split(',') if x.strip()}
