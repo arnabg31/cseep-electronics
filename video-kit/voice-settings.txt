@@ -12,3 +12,11 @@ female = tanishaa
 male = bashkar
 female_pitch = +0Hz
 male_pitch = +0Hz
+
+# ---- কথোপকথনে শিক্ষার্থীর কণ্ঠ (শুধু ভিডিওতে) ----
+# মহিলা শিক্ষক হলে শিক্ষার্থী ছেলে (অর্ক), পুরুষ শিক্ষক হলে শিক্ষার্থী মেয়ে (রিয়া)।
+# pitch বেশি দিলে কণ্ঠ কম বয়সী শোনায়।
+student_female = tanishaa
+student_female_pitch = +18Hz
+student_male = pradeep
+student_male_pitch = +10Hz

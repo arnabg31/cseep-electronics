@@ -112,3 +112,67 @@ def sheet_html(kind):
     cells = ''.join(f'<div style="width:{VW}px;height:{VH}px">{teacher(kind, p, m, b)}</div>' for p, m, b in STATES)
     return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>*{{margin:0;padding:0}}html,body{{background:transparent}}'
             f'body{{display:grid;grid-template-columns:repeat(6,{VW}px);width:{VW*6}px}}</style></head><body>{cells}</body></html>')
+
+# ---------------------------------------------------------------- শিক্ষার্থী-চরিত্র (ডেস্কে বসা, ল্যাপটপসহ)
+SPAL = {
+    'female': {'hair': '#2b1a12', 'top': '#be185d', 'top_d': '#9d174d', 'band': '#fde68a', 'sleeve': '#be185d'},
+    'male':   {'hair': '#241811', 'top': '#a16207', 'top_d': '#854d0e', 'band': '#fde68a', 'sleeve': '#a16207'},
+}
+SNAME = {'female': 'রিয়া', 'male': 'অর্ক'}
+
+def s_arm(side, pose, c):
+    sl = c['sleeve']
+    if side == 'R' and pose == 'raise':     # হাত তুলে প্রশ্ন
+        return (f'<path d="M380 500q78-6 84-150" fill="none" stroke="{sl}" stroke-width="50" stroke-linecap="round"/>'
+                f'<g transform="rotate(-6 466 320)"><rect x="440" y="290" width="50" height="56" rx="22" fill="{SKIN}"/>'
+                + ''.join(f'<rect x="{442+i*12}" y="{258 if i in (1,2) else 266}" width="11" height="42" rx="5.5" fill="{SKIN}"/>' for i in range(4)) +
+                f'<rect x="420" y="312" width="32" height="12" rx="6" fill="{SKIN}" transform="rotate(-35 436 318)"/></g>')
+    if side == 'L': return f'<path d="M180 500q-34 80 30 160" fill="none" stroke="{sl}" stroke-width="50" stroke-linecap="round"/>'
+    return f'<path d="M380 500q34 80-30 160" fill="none" stroke="{sl}" stroke-width="50" stroke-linecap="round"/>'
+
+def desk():
+    return ('<rect x="30" y="652" width="500" height="168" rx="10" fill="#7a4a1d"/>'
+            '<rect x="20" y="640" width="520" height="26" rx="8" fill="#a16207"/>'
+            '<rect x="64" y="540" width="190" height="108" rx="10" fill="#d6dccb" stroke="#4b5a45" stroke-width="5"/>'
+            '<circle cx="159" cy="592" r="20" fill="#15803d"/><path d="M147 596a12 12 0 0 1 24 0" fill="none" stroke="#fff" stroke-width="4"/>'
+            '<rect x="40" y="644" width="238" height="10" rx="4" fill="#4b5a45"/>'
+            '<rect x="340" y="610" width="120" height="34" rx="6" fill="#fff" stroke="#b8c9a6" stroke-width="3"/>'
+            '<path d="M352 622h96M352 632h70" stroke="#9fb38c" stroke-width="4"/>')
+
+def student(kind, pose='rest', m=0, blink=0):
+    c = SPAL[kind]; s = []
+    if kind == 'female':
+        s.append(f'<path d="M156 300q-8-160 124-160t124 160q8 130-24 200H180q-32-70-24-200z" fill="{c["hair"]}"/>')
+    s.append(f'<path d="M164 520q10-48 66-58h100q56 10 66 58l14 300H150z" fill="{c["top"]}"/>'
+             f'<path d="M236 462l44 58 44-58" fill="#fff"/><path d="M250 466l30 40 30-40" fill="{c["top_d"]}"/>'
+             f'<path d="M244 468l36 92 36-92" fill="none" stroke="#166534" stroke-width="6"/>'
+             f'<rect x="256" y="556" width="48" height="62" rx="7" fill="#fff" stroke="#166534" stroke-width="4"/>'
+             f'<rect x="256" y="556" width="48" height="16" rx="5" fill="#15803d"/><circle cx="280" cy="590" r="9" fill="{c["top"]}"/>')
+    s.append(f'<path d="M250 400h60v64q-30 16-60 0z" fill="{SKIN_D}"/>')
+    s.append(s_arm('L', pose, c)); s.append(s_arm('R', pose, c))
+    s.append(f'<ellipse cx="168" cy="310" rx="19" ry="27" fill="{SKIN}"/><ellipse cx="392" cy="310" rx="19" ry="27" fill="{SKIN}"/>')
+    s.append(f'<path d="M170 292q0-124 110-124t110 124q0 94-56 118-26 10-54 10t-54-10q-56-24-56-118z" fill="{SKIN}"/>')
+    if kind == 'female':
+        s.append(f'<path d="M166 296q-2-146 114-146t114 146q-30-70-114-92-80 22-114 92z" fill="{c["hair"]}"/>'
+                 f'<path d="M184 214q96-62 192 0" fill="none" stroke="{c["band"]}" stroke-width="12" stroke-linecap="round"/>'
+                 f'<circle cx="166" cy="346" r="7" fill="{c["band"]}"/><circle cx="394" cy="346" r="7" fill="{c["band"]}"/>')
+    else:
+        s.append(f'<path d="M168 280q-10-128 112-130 60-2 90 26l14-18 6 34q16 26 12 72-22-58-70-64l-6 20-18-26-24 26-12-22-30 24-10-20q-40 30-64 78z" fill="{c["hair"]}"/>')
+    s.append(f'<path d="M222 264q22-12 42-2M296 262q20-10 42 2" fill="none" stroke="{c["hair"]}" stroke-width="8" stroke-linecap="round"/>')
+    s.append(eyes(blink))
+    s.append(f'<path d="M280 314q-8 20 0 28" fill="none" stroke="{SKIN_D}" stroke-width="6" stroke-linecap="round"/>')
+    s.append(f'<circle cx="214" cy="346" r="16" fill="{CHEEK}" opacity=".6"/><circle cx="346" cy="346" r="16" fill="{CHEEK}" opacity=".6"/>')
+    s.append(mouth(m))
+    s.append(desk())
+    s.append(f'<circle cx="214" cy="652" r="23" fill="{SKIN}"/>')
+    if pose != 'raise': s.append(f'<circle cx="346" cy="652" r="23" fill="{SKIN}"/>')
+    else: s.append(f'<path d="M380 500" />')
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {VW} {VH}" width="{VW}" height="{VH}">{"".join(s)}</svg>'
+
+S_POSES = ('rest', 'raise')
+S_STATES = [(p, m, b) for p in S_POSES for m in (0, 1, 2) for b in (0, 1)]
+
+def student_sheet_html(kind):
+    cells = ''.join(f'<div style="width:{VW}px;height:{VH}px">{student(kind, p, m, b)}</div>' for p, m, b in S_STATES)
+    return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>*{{margin:0;padding:0}}html,body{{background:transparent}}'
+            f'body{{display:grid;grid-template-columns:repeat(6,{VW}px);width:{VW*6}px}}</style></head><body>{cells}</body></html>')

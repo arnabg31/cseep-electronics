@@ -24,6 +24,7 @@ VOICE_NAMES = {'nabanita': 'bn-BD-NabanitaNeural', 'tanishaa': 'bn-IN-TanishaaNe
                'bashkar': 'bn-IN-BashkarNeural', 'pradeep': 'bn-BD-PradeepNeural'}
 VOICES = {'female': VOICE_NAMES['nabanita'], 'male': VOICE_NAMES['bashkar']}
 PITCH = {}
+STUDENT = {}   # শিক্ষার্থীর কণ্ঠ: kind -> (voice, pitch)
 
 
 def load_script_json(path):
@@ -56,7 +57,7 @@ def load_voice_settings(here, a):
     if p is None:
         import pathlib; p = pathlib.Path(here) / 'voice-settings.txt'
     if p.exists():
-        for line in p.read_text(encoding='utf-8').splitlines():
+        for line in p.read_text(encoding='utf-8-sig').splitlines():
             line = line.split('#', 1)[0].strip()
             if '=' in line:
                 k, v = line.split('=', 1); cfg[k.strip().lower()] = v.strip()
@@ -66,6 +67,9 @@ def load_voice_settings(here, a):
     PITCH[VOICES['female']] = cfg.get('female_pitch', '+0Hz') or '+0Hz'
     PITCH[VOICES['male']] = cfg.get('male_pitch', '+0Hz') or '+0Hz'
     print(f"কণ্ঠ — মহিলা: {VOICES['female']} ({PITCH[VOICES['female']]}), পুরুষ: {VOICES['male']} ({PITCH[VOICES['male']]})")
+    sf = (cfg.get('student_female') or 'nabanita').lower(); sm = (cfg.get('student_male') or 'pradeep').lower()
+    STUDENT['female'] = (VOICE_NAMES.get(sf, sf), cfg.get('student_female_pitch') or '+18Hz')
+    STUDENT['male'] = (VOICE_NAMES.get(sm, sm), cfg.get('student_male_pitch') or '+10Hz')
 
 W, H = 1920, 1080
 FPS = 25
@@ -87,6 +91,30 @@ def find_browser():
         if p: return p
     return None
 
+CHUNKS = []   # শেষ দৃশ্যের বাক্যাংশগুলো
+KSPEC = {}    # কার্টুন-অংশের অ্যানিমেশন
+KS_OF = {}    # দৃশ্য-নম্বর → অ্যানিমেশন
+
+def chunk_sub(text):
+    """সাবটাইটেলের জন্য ২ লাইনের মতো অংশ"""
+    words = text.split(); out = []; cur = []
+    for w in words:
+        cur.append(w); ln = len(' '.join(cur))
+        if (re.search(r'[।?!]$', w) and ln >= 30) or (re.search(r'[,;:—]$', w) and ln >= 55) or ln >= 82:
+            out.append(' '.join(cur)); cur = []
+    if cur:
+        if out and len(' '.join(cur)) < 16: out[-1] += ' ' + ' '.join(cur)
+        else: out.append(' '.join(cur))
+    return out
+DECO = {}
+ANIM = True
+CARTOON = True   # বিষয়ের কার্টুন অ্যানিমেশন
+SHOW_STUDENT = False   # শিক্ষার্থী-চরিত্র পর্দায় দেখানো
+DIALOGUE = False       # শিক্ষার্থীর প্রশ্ন (কথোপকথন)
+STYLE = 'real'   # 'real' = আধা-রিয়েলিস্টিক, 'cartoon' = আগের কার্টুন
+def art_module():
+    import importlib
+    return importlib.import_module('people_art' if STYLE == 'real' else 'teacher_art')
 def esc(s): return html.escape(str(s))
 def bnd(s): return str(s).translate(str.maketrans('0123456789', '০১২৩৪৫৬৭৮৯'))
 def d1(h):
@@ -109,7 +137,7 @@ VIDEO_EXT = ('.mp4', '.mov', '.webm', '.m4v', '.mkv')
 
 def find_media(u, i, s, mdir):
     """এই দৃশ্যের জন্য আপনার নিজের ছবি/ভিডিও (অগ্রাধিকার: দৃশ্য-নির্দিষ্ট > json-এর media > বিষয়ের নাম)"""
-    if not mdir.is_dir() or s['type'] in ('overview', 'end'): return None
+    if not mdir.is_dir() or s['type'] in ('overview', 'end', 'title', 'ask'): return None
     names = [f"{u['file'][:-4]}_s{i+1}"]
     if s.get('media'):
         p = mdir / s['media']
@@ -119,7 +147,64 @@ def find_media(u, i, s, mdir):
         for ext in MEDIA_EXT:
             for cand in (mdir / (n + ext), mdir / (n + ext.upper())):
                 if cand.exists(): return cand
+    tag = s.get('image')
+    if tag and '.' not in tag:
+        vs = sorted(p for p in mdir.iterdir() if p.stem.startswith(tag + '_') and p.suffix.lower() in MEDIA_EXT)
+        if vs:
+            vids = [p for p in vs if p.suffix.lower() in VIDEO_EXT]; phs = [p for p in vs if p not in vids]
+            pool = vids if (vids and (i % 2 == 0 or not phs)) else phs
+            return pool[(u['module'] * 131 + u['index'] * 17 + i * 7) % len(pool)]
     return None
+
+def assign_cartoons(scenes):
+    """প্রতিটি দৃশ্যের লেখা ও সেশনের শিরোনাম পড়ে কার্টুন ঠিক করা ("cartoon" লেখা থাকলে সেটিই)"""
+    import topic_cartoons as K
+    prev = prev2 = None; ctx = ''
+    for s in scenes:
+        if s['type'] == 'session' and s.get('heading') != s.get('narration'): ctx = s.get('heading', '')
+        if s['type'] not in ('lo', 'session', 'note'): continue
+        tag = s.get('cartoon')
+        if not tag:
+            tag = K.pick(s.get('heading', '') + ' ' + s.get('narration', ''), ctx + ' ' + s.get('kicker', ''), prev, prev2)
+            if not tag and s.get('image') in K.SCENES: tag = s['image']
+        s['_ktag'] = tag; prev2, prev = prev, tag
+
+def kanim(spec, x, y, w, h, t_off):
+    """কার্টুন-অংশের নড়াচড়া → (ফিল্টার, x, y, enable)"""
+    import math
+    k = spec[0]; T = f'(t+{t_off:.2f})'
+    if k == 'bob':
+        A, P, ph = spec[1:4]; return '', f'{x}', f'{y}+{A}*sin(2*PI*({T}+{ph})/{P})', None
+    if k == 'sway':
+        A, P, ph = spec[1:4]; return '', f'{x}+{A}*sin(2*PI*({T}+{ph})/{P})', f'{y}', None
+    if k == 'rock':
+        A, P, ph = spec[1:4]; a = math.radians(A)
+        rw = w * math.cos(a) + h * math.sin(a); rh = w * math.sin(a) + h * math.cos(a)
+        pre = f",rotate='{a:.4f}*sin(2*PI*({T}+{ph})/{P})':c=none:ow={int(rw)//2*2}:oh={int(rh)//2*2}"
+        return pre, f'{x - (int(rw)//2*2 - w) / 2:.1f}', f'{y - (int(rh)//2*2 - h) / 2:.1f}', None
+    if k == 'spin':
+        P = spec[1]; d = int(math.hypot(w, h)) // 2 * 2 + 2
+        return f",rotate='2*PI*{T}/{P}':c=none:ow={d}:oh={d}", f'{x - (d - w) / 2:.1f}', f'{y - (d - h) / 2:.1f}', None
+    if k == 'blink':
+        P, a, b, ph = spec[1:5]; return '', f'{x}', f'{y}', f'between(mod(t+{ph},{P}),{a},{b})'
+    if k == 'shoot':
+        dx, dy, P, d = spec[1:5]; f = f'(1-clip(mod(t,{P})/{d},0,1))'
+        return '', f'{x}+{dx}*{f}', f'{y}+{dy}*{f}', None
+    if k == 'steps':
+        dx, dy, n, P = spec[1:5]; st = f'mod(floor(t/{P}),{n})'; hop = f'22*sin(PI*clip(mod(t,{P})/0.4,0,1))'
+        return '', f'{x}+{dx}*{st}', f'{y}+{dy}*{st}-{hop}', None
+    if k == 'flow':
+        dx, dy, P, ph = spec[1:5]; f = f'mod(t+{ph},{P})/{P}'
+        return '', f'{x}+{dx}*{f}', f'{y}+{dy}*{f}', None
+    return '', f'{x}', f'{y}', None
+
+def media_credit(med, mdir):
+    """Pexels থেকে নামানো হলে ছোট কৃতজ্ঞতা-লেখা"""
+    try:
+        c = json.loads((mdir / 'credits.json').read_text(encoding='utf-8')).get(med.name)
+        if c: return ('ভিডিও' if med.suffix.lower() in VIDEO_EXT else 'ছবি') + ': ' + (c.get('by') or '') + ' / Pexels'
+    except Exception: pass
+    return 
 
 def img_uri(name, imgdir):
     if not name: return ''
@@ -188,12 +273,64 @@ ol li i{font-style:normal;color:#a16207;font-weight:700;white-space:nowrap}
 .teach .chip{font-size:30px;padding:8px 24px}
 .teach .end h1{font-size:96px}
 .foot{height:64px;display:flex;align-items:center;justify-content:space-between;padding:0 90px 18px;font-size:26px;font-weight:600;color:#3f5a3a}
+.conv .main{padding:34px 455px 26px 455px;position:relative}
+.conv .card{padding:40px 50px;gap:22px;justify-content:flex-start}
+.conv .card.end{justify-content:center}
+.conv .crow{display:flex;align-items:flex-start;justify-content:space-between;gap:24px}
+.conv .crow .kicker{font-size:32px;flex:1;min-width:0}
+.conv .cpic{flex:none;width:210px;height:210px}.conv .cpic img{width:100%%;height:100%%;object-fit:contain}
+.conv .mframe{width:330px;height:248px}
+.conv .card.hasm{gap:16px;padding:30px 44px}
+.conv .hasm .mframe{width:100%%;height:400px;padding:10px;border-radius:22px}
+.conv .hasm h1{font-size:44px}.conv .hasm h1.mid{font-size:38px}.conv .hasm h1.small{font-size:33px;line-height:1.42}
+.conv .hasm .kicker{font-size:29px}
+.mframe.cr .hole{height:calc(100%% - 30px)}
+.conv .card.hask{gap:14px;padding:26px 44px;justify-content:flex-start}
+.conv .hask .kicker{font-size:28px}
+.conv.nost .main{padding-left:64px}
+.conv.nost .foot{padding-left:80px}
+.conv.nost .stage{width:1020px;height:577px;align-self:center}
+.conv.nost .stage>svg,.conv.nost .stage .kp,.conv.nost .stage .kp svg{width:1020px;height:577px}
+.conv.nost .subt{height:150px}
+.conv.nost .tail.l{display:none}
+.kchip{position:absolute;left:20px;top:18px;padding:8px 22px;border-radius:30px;background:#fff;color:#be185d;font-size:30px;font-weight:800;box-shadow:0 6px 16px rgba(0,0,0,.18);border:3px solid #fbcfe8;white-space:nowrap}
+.stage{position:relative;width:920px;height:520px;flex:none;border-radius:22px;overflow:hidden;box-shadow:0 10px 26px rgba(30,60,30,.2);border:6px solid #fff}
+.stage>svg,.stage .kp,.stage .kp svg{position:absolute;left:0;top:0;width:920px;height:520px}
+.subt{position:relative;height:178px;flex:none}
+.subt .sb{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:37px;font-weight:700;line-height:1.42;color:#14532d;padding:0 8px}
+.mframe .credit{font-size:17px;color:#5d6a5a;text-align:right;padding:6px 6px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conv h1{font-size:54px}.conv h1.mid{font-size:44px}.conv h1.small{font-size:37px}
+.conv .sub{font-size:31px}.conv .chip{font-size:27px;padding:7px 22px}
+.conv .end h1{font-size:88px}.conv .endpic{width:230px;height:230px}
+.conv ol li{font-size:calc(var(--fs,36px) - 3px);padding:12px 20px;gap:18px}
+.conv .foot{padding:0 470px 18px;justify-content:center}.conv .foot>span:first-child{display:none}.conv .dots{gap:7px}.conv .dots span{width:11px;height:11px}.conv .dots span.on{width:30px}
+.conv .card{justify-content:center}
+.conv .card.ask{gap:30px}.conv .card.ask .kicker{font-size:38px}.conv .card.ask h1{font-size:62px;line-height:1.4}.conv .card.ask h1.mid{font-size:52px}
+.qmark{position:absolute;right:46px;bottom:30px;font-size:230px;font-weight:800;color:#be185d;opacity:.12;line-height:1}
+.tail{position:absolute;bottom:150px;width:0;height:0;border-top:30px solid transparent;border-bottom:30px solid transparent}
+.tail.l{left:418px;border-right:40px solid #b8c9a6}.tail.l i{position:absolute;left:5px;top:-25px;border-top:25px solid transparent;border-bottom:25px solid transparent;border-right:34px solid #edf2e4}
+.tail.r{right:418px;border-left:40px solid #b8c9a6}.tail.r i{position:absolute;right:5px;top:-25px;border-top:25px solid transparent;border-bottom:25px solid transparent;border-left:34px solid #edf2e4}
+.card.ask{border-left:22px solid #be185d;background:#f6eaf0}
+.card.ask .kicker{color:#be185d}
+.card.ask h1{color:#831843}
 .dots{display:flex;gap:10px}.dots span{width:16px;height:16px;border-radius:50%%;background:#9fb38c}.dots span.on{background:#15803d;width:44px;border-radius:9px}
 """
 
-def frame(u, s, idx, total, imgdir, teach=False, media=False):
+def chunk_text(text):
+    """লেখাকে ছোট ছোট বাক্যাংশে ভাগ — কণ্ঠের সাথে একটার পর একটা দেখা যাবে"""
+    words = text.split(); out = []; cur = []
+    for w in words:
+        cur.append(w); ln = len(' '.join(cur))
+        if (re.search(r'[।,;:?!—]$', w) and ln >= 16) or ln >= 46:
+            out.append(' '.join(cur)); cur = []
+    if cur:
+        if out and len(' '.join(cur)) < 12: out[-1] += ' ' + ' '.join(cur)
+        else: out.append(' '.join(cur))
+    return out
+
+def frame(u, s, idx, total, imgdir, teach=False, media=False, conv=False):
     """একটি দৃশ্যের মার্কআপ ও অ্যানিমেশনের স্তরগুলোর (layer) তালিকা"""
-    t = s['type']; bm = bnd(u['module'])
+    t = s['type']; bm = bnd(u['module']); CHUNKS[:] = []; KSPEC.clear()
     src = img_uri(s.get('image'), imgdir)
     L = []
     def lay(name, inner, tag='div', cls='', extra=''):
@@ -202,21 +339,73 @@ def frame(u, s, idx, total, imgdir, teach=False, media=False):
         if not s.get('chips'): return ''
         return lay('chips', ''.join(f'<span class="chip{" alt" if i else ""}">{esc(c)}</span>' for i, c in enumerate(s['chips'])), cls='chips')
     def split(inner):
+        if conv: return inner
         if media:
             pic = lay('mframe', '<div class="hole"></div>', cls='mframe')
             return '<div class="split"><div class="txt">' + inner + '</div>' + pic + '</div>'
         if not src: return inner
         pic = lay('pic', '<img src="' + src + '">', cls='pic')
         return '<div class="split"><div class="txt">' + inner + '</div>' + pic + '</div>'
-    if t in ('title', 'lo', 'session', 'note'):
+    if t in ('title', 'lo', 'session', 'note', 'ask'):
         icon = {'lo': '🎯 ', 'note': {'note': '📝 ', 'activity': '🧩 ', 'output': '✅ ', 'warn': '⚠️ '}.get(s.get('tone'), '📝 ')}.get(t, '')
         hl = len(s.get('heading', ''))
         hcls = {'title': '', 'lo': 'mid'}.get(t) if t in ('title', 'lo') else ('' if hl < 60 else 'mid' if hl < 130 else 'small')
         if t == 'note': hcls = 'mid' if hl < 120 else 'small'
-        inner = lay('kicker', esc(icon) + esc(s['kicker']), cls='kicker') + lay('heading', esc(s['heading']), tag='h1', cls=hcls)
-        if s.get('sub'): inner += lay('sub', esc(s['sub']), cls='sub')
-        inner += chips_html()
-        tone = f' tone-{s.get("tone", "note")}' if t == 'note' else ''
+        if t == 'ask': hcls = '' if hl < 70 else 'mid'
+        chunks = chunk_text(s['heading']) if (ANIM and t in ('lo', 'session', 'note') and len(s['heading']) > 40) else []
+        if len(chunks) > 1:
+            spans = []
+            for k, c in enumerate(chunks):
+                L.append(f'w{k}'); L.append(f'w{k}*'); spans.append(f'<span data-l="w{k}">{esc(c)}</span>')
+            head = f'<h1 class="{hcls}">' + ' '.join(spans) + '</h1>'
+        else:
+            chunks = []; head = lay('heading', esc(s['heading']), tag='h1', cls=hcls)
+        CHUNKS[:] = chunks
+        ksc = None
+        if conv and CARTOON and not media and t in ('lo', 'session', 'note'):
+            import topic_cartoons as K
+            ksc = K.scene(s.get('_ktag') or s.get('image', ''))
+        if ksc:
+            for n_ in [x for x in L if x.startswith('w')]: L.remove(n_)
+            subs = chunk_sub(s['heading']); CHUNKS[:] = subs
+            # প্রতিটি বাক্যাংশের কথা পড়ে কার্টুন — বিষয় বদলালে কার্টুনও বদলায়
+            base_tag = s.get('_ktag') or s.get('image', '')
+            ctx = s.get('kicker', '')
+            groups = []; kws = []; cur = None
+            for k, c in enumerate(subs):
+                tg = None if s.get('cartoon') else K.pick(c, ctx, None)
+                if not tg or not K.SCENES.get(tg): tg = cur or base_tag
+                kws.append(K.best_kw(tg, c) if not s.get('cartoon') else None)
+                if tg != cur and len(groups) < 3: groups.append((tg, k)); cur = tg
+            if not groups: groups = [(base_tag, 0)]
+            KSPEC.clear(); st = ''
+            for g, (tg, k0) in enumerate(groups):
+                bgsvg, parts = K.scene(tg)
+                st += f'<div class="kp" data-l="c{g}_bg">{bgsvg}</div>'; L.append(f'c{g}_bg'); KSPEC[f'c{g}_bg'] = ('none',)
+                for nm, sv, an in parts:
+                    st += f'<div class="kp" data-l="c{g}_{nm}">{sv}</div>'; L.append(f'c{g}_{nm}'); KSPEC[f'c{g}_{nm}'] = an
+            for k, w in enumerate(kws):
+                if w: st += f'<div class="kchip" data-l="q{k}">🔑 {esc(w)}</div>'; L.append(f'q{k}')
+            KSPEC['__groups'] = [k0 for _, k0 in groups]
+            sb = ''.join(f'<div class="sb" data-l="u{k}">{esc(c)}</div>' for k, c in enumerate(subs))
+            L.extend(f'u{k}' for k in range(len(subs)))
+            inner = lay('kicker', esc(icon) + esc(s['kicker']), cls='kicker') + f'<div class="stage">{st}</div><div class="subt">{sb}</div>'
+        elif conv:
+            icon = '🙋 ' if t == 'ask' else icon
+            cr = media if isinstance(media, str) and media else ''
+            if media:
+                mf = lay('mframe', '<div class="hole"></div>' + (f'<div class="credit">{esc(cr)}</div>' if cr else ''), cls='mframe' + (' cr' if cr else ''))
+                inner = lay('kicker', esc(icon) + esc(s['kicker']), cls='kicker') + mf + head
+                pic = mf
+            else:
+                pic = lay('pic', '<img src="' + src + '">', cls='cpic') if src else ''
+                inner = '<div class="crow">' + lay('kicker', esc(icon) + esc(s['kicker']), cls='kicker') + pic + '</div>' + head
+            if t == 'ask' and not pic: inner = '<div class="qmark">?</div>' + inner
+        else:
+            inner = lay('kicker', esc(icon) + esc(s['kicker']), cls='kicker') + head
+        if s.get('sub') and not ksc: inner += lay('sub', esc(s['sub']), cls='sub')
+        if not ksc: inner += chips_html()
+        tone = (f' tone-{s.get("tone", "note")}' if t == 'note' else ' ask' if t == 'ask' else '') + (' hasm' if conv and media else '') + (' hask' if ksc else '')
         body = f'<div class="card left{tone}">{split(inner)}</div>'
     elif t == 'overview':
         n = len(s['items']); fs = (38 if n <= 4 else 33 if n <= 6 else 29) - (5 if teach else 0)
@@ -230,12 +419,17 @@ def frame(u, s, idx, total, imgdir, teach=False, media=False):
         body = (f'<div class="card end">{ep}{lay("kicker", esc(s["kicker"]), cls="kicker")}{lay("heading", esc(s["heading"]), tag="h1")}'
                 f'{lay("sub", esc(s.get("sub", "")), cls="sub")}</div>')
     dots = ''.join(f'<span class="{"on" if i == idx else ""}"></span>' for i in range(total))
+    if conv: body += '<div class="tail ' + ('l' if s.get('speaker') == 'student' else 'r') + '"><i></i></div>'
     markup = (f'<div class="top"><span class="mod">মডিউল {bm}: {esc(u["module_title"])}</span><span class="course">কাস্টমার কেয়ার এক্সিকিউটিভ · ELE/Q4603</span></div>'
               f'<div class="main">{body}</div><div class="foot"><span>{esc(u["title"])}</span><span class="dots">{dots}</span></div>')
-    return d1(markup), L, ('teach' if teach else '')
+    return d1(markup), L, (('teach conv' + ('' if SHOW_STUDENT else ' nost')) if conv else 'teach' if teach else '')
 
 def tall_page(markup, layers, fontdir, extra_cls=''):
-    rules = ''.join(f'.blk.L{i} [data-l="{n}"],.blk.L{i} [data-l="{n}"] *{{visibility:visible}}' for i, n in enumerate(layers))
+    rules = ''
+    for i, n in enumerate(layers):
+        b = n.rstrip('*')
+        rules += f'.blk.L{i} [data-l="{b}"],.blk.L{i} [data-l="{b}"] *{{visibility:visible}}'
+        if n.endswith('*'): rules += f'.blk.L{i} [data-l="{b}"]{{color:#be185d}}'
     blocks = f'<div class="blk base {extra_cls}">{markup}</div>' + ''.join(f'<div class="blk layer L{i} {extra_cls}">{markup}</div>' for i in range(len(layers)))
     return f'<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8"><style>{CSS % {"f": fontdir}}{rules}</style></head><body>{blocks}</body></html>'
 
@@ -253,7 +447,7 @@ def screenshot_sized(browser, html_path, png_path, profile, width, height):
     cmd = [browser, '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check',
            '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync',
            f'--user-data-dir={profile}', '--force-device-scale-factor=1', f'--window-size={width},{height}',
-           '--default-background-color=00000000', '--virtual-time-budget=3000', f'--screenshot={png_path}', Path(html_path).resolve().as_uri()]
+           '--default-background-color=00000000', '--virtual-time-budget=6000', '--run-all-compositor-stages-before-draw', f'--screenshot={png_path}', Path(html_path).resolve().as_uri()]
     subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
     if not Path(png_path).exists(): raise RuntimeError('শিক্ষক-চরিত্রের ছবি তৈরি হয়নি (ব্রাউজার সমস্যা)')
 
@@ -308,24 +502,97 @@ def run_ff(ff, args):
 # ---------------------------------------------------------------- শিক্ষক-চরিত্র
 TX, TY = 1340, 262          # পর্দায় শিক্ষকের অবস্থান
 
+def sprite_sheet(browser, profile, work, html_text, name, states, VW, VH):
+    """চরিত্রের সব ফ্রেম এক পাতায় এঁকে কেটে নেওয়া; কোনো ফ্রেম অসম্পূর্ণ এলে আবার আঁকা"""
+    from PIL import Image
+    hp = work / f'{name}.html'; hp.write_text(html_text, encoding='utf-8')
+    rows = (len(states) + 5) // 6
+    for attempt in range(4):
+        png = work / f'{name}_sheet{attempt}.png'
+        screenshot_sized(browser, hp, png, profile, VW * 6, VH * rows)
+        im = Image.open(png).convert('RGBA'); crops = []; ok = True
+        for i in range(len(states)):
+            x, y = (i % 6) * VW, (i // 6) * VH
+            c = im.crop((x, y, x + VW, y + VH)); bb = c.getchannel('A').getbbox()
+            if not bb or bb[3] < VH - 3 or bb[1] > 160: ok = False
+            crops.append(c)
+        if ok: return crops
+    raise RuntimeError('চরিত্রের ছবি ঠিকমতো আঁকা যায়নি (ব্রাউজার সমস্যা) — আবার চালান')
+
 def prepare_teachers(browser, profile, work):
     """দুই চরিত্রের সব ফ্রেম (৩ ভঙ্গি × ৩ মুখ × ২ চোখ) একবার PNG করে রাখা"""
-    import teacher_art as T
+    T = art_module()
     from PIL import Image
     frames = {}
     for kind in ('female', 'male'):
-        hp = work / f'teacher_{kind}.html'; hp.write_text(T.sheet_html(kind), encoding='utf-8')
-        png = work / f'teacher_{kind}_sheet.png'
-        rows = (len(T.STATES) + 5) // 6
-        cmd_h = T.VH * rows
-        screenshot_sized(browser, hp, png, profile, T.VW * 6, cmd_h)
-        im = Image.open(png).convert('RGBA')
-        for i, st in enumerate(T.STATES):
-            x, y = (i % 6) * T.VW, (i // 6) * T.VH
+        crops = sprite_sheet(browser, profile, work, T.sheet_html(kind), f'teacher_{kind}', T.STATES, T.VW, T.VH)
+        for st, c in zip(T.STATES, crops):
             fp = work / f'teacher_{kind}_{st[0]}_{st[1]}_{st[2]}.png'
-            im.crop((x, y, x + T.VW, y + T.VH)).save(fp)
+            c.save(fp)
             frames[(kind,) + st] = fp
     return frames
+
+CONV_T = (1490, 418, 0.8)    # কথোপকথনে শিক্ষক: x, y, মাপ
+CONV_S = (8, 476, 0.74)       # শিক্ষার্থী
+
+def prepare_conv(browser, profile, work, tframes):
+    """কথোপকথনের জন্য শিক্ষক (ছোট) ও শিক্ষার্থীর ফ্রেম"""
+    T = art_module()
+    from PIL import Image
+    out = {}
+    for key, fp in tframes.items():
+        im = Image.open(fp); sc = CONV_T[2]
+        p2 = work / ('c_' + fp.name); im.resize((int(T.VW * sc), int(T.VH * sc)), Image.LANCZOS).save(p2)
+        out[key] = p2
+    for kind in (('female', 'male') if SHOW_STUDENT else ()):
+        crops = sprite_sheet(browser, profile, work, T.student_sheet_html(kind), f'student_{kind}', T.S_STATES, T.VW, T.VH); sc = CONV_S[2]
+        for st, c in zip(T.S_STATES, crops):
+            fp = work / f'student_{kind}_{st[0]}_{st[1]}_{st[2]}.png'
+            c.resize((int(T.VW * sc), int(T.VH * sc)), Image.LANCZOS).save(fp)
+            out[('st_' + kind,) + st] = fp
+    return out
+
+# ---------------------------------------------------------------- কথোপকথন (শিক্ষক-শিক্ষার্থী)
+def conversation(u, tkind):
+    """ভিডিও স্ক্রিপ্টের দৃশ্যগুলোর মাঝে শিক্ষার্থীর প্রশ্ন ও প্রতিক্রিয়া যোগ"""
+    T = art_module()
+    skind = 'male' if tkind == 'female' else 'female'
+    sname = T.SNAME[skind]; TT = 'ম্যাডাম' if tkind == 'female' else 'স্যার'
+    ASK = ['{T}, এবার {x} — এই বিষয়টা একটু বুঝিয়ে বলবেন?', '{T}, {x} নিয়ে একটু বলবেন?',
+           '{T}, {x} — এ বিষয়ে আমাদের কী কী জানা দরকার?', 'পরের বিষয় {x}, তাই তো {T}? এটা একটু বুঝিয়ে দিন।']
+    ACK = ['ভালো প্রশ্ন। ', 'অবশ্যই, শোনো। ', 'খুব দরকারি প্রশ্ন। ', 'চলো, বুঝিয়ে বলি। ']
+    REACT = ['আচ্ছা, বুঝলাম। তারপর?', 'বাহ্, এটা তো জানা ছিল না! আরও বলুন, {T}।', 'ঠিক আছে {T}, এরপর কী?']
+    def ask(text, kick=None):
+        return {'type': 'ask', 'speaker': 'student', 'kicker': kick or f'{sname}-র প্রশ্ন', 'heading': text, 'narration': text, 'image': ''}
+    out = []; k = 0; pts = 0
+    for s in u['slides']:
+        s = dict(s); s['speaker'] = 'teacher'; t = s['type']
+        is_point = t == 'session' and s.get('heading') == s.get('narration')
+        if t == 'title':
+            out.append(s)
+            out.append({'type': 'ask', 'speaker': 'student', 'kicker': sname, 'heading': f'নমস্কার {TT}! আমরা শুরু করার জন্য তৈরি।',
+                        'narration': f'নমস্কার {TT}! আমরা শুরু করার জন্য তৈরি।', 'image': ''}); continue
+        if t == 'lo':
+            out.append(ask(f'{TT}, এই অংশ শেষে আমরা কী কী পারব?'))
+            s['narration'] = 'দারুণ প্রশ্ন। ' + s['narration']
+        elif t == 'overview':
+            out.append(ask(f'{TT}, এই অংশে কী কী থাকছে?'))
+        elif t == 'session' and not is_point:
+            x = s['heading'].rstrip('।?')
+            out.append(ask(ASK[k % len(ASK)].format(T=TT, x=x)))
+            s['narration'] = ACK[k % len(ACK)] + s['narration']; k += 1; pts = 0
+        elif is_point:
+            pts += 1
+            if pts in (3, 6):
+                out.append(ask(REACT[(k + pts) % len(REACT)].format(T=TT), kick=sname))
+        elif t == 'note' and s.get('tone') == 'warn':
+            out.append(ask(f'{TT}, এখানে কোন কোন বিষয়ে খুব সাবধান থাকতে হবে?'))
+        elif t == 'end':
+            out.append(s)
+            out.append({'type': 'ask', 'speaker': 'student', 'kicker': sname, 'heading': f'ধন্যবাদ {TT}! আজ অনেক কিছু শিখলাম।',
+                        'narration': f'ধন্যবাদ {TT}! আজ অনেক কিছু শিখলাম।', 'image': 'trophy'}); continue
+        out.append(s)
+    return out, skind
 
 def audio_levels(ff, mp3, n_frames):
     """কণ্ঠের জোর (প্রতি ভিডিও-ফ্রেমে) — মুখ নড়ানোর জন্য"""
@@ -374,25 +641,66 @@ def teacher_track(frames, kind, pose, levels, seed, work, name):
     lp = work / f'{name}_teacher.txt'; lp.write_text(''.join(lines), encoding='utf-8')
     return lp
 
-def render_clip(ff, base, layers, stype, audio, dur, out, teacher_list=None, t_off=0.0, media=None):
+def render_clip(ff, base, layers, stype, audio, dur, out, teacher_list=None, t_off=0.0, media=None, reveal=None, deco=None, chars=None, kspec=None):
     """base + স্তরগুলো অ্যানিমেশনসহ জুড়ে একটি দৃশ্যের ভিডিও"""
     args = ['-loop', '1', '-framerate', str(FPS), '-i', str(base)]
     for n, lp, x, y, *_ in layers: args += ['-loop', '1', '-framerate', str(FPS), '-i', str(lp)]
     if audio: args += ['-i', str(audio)]
     else: args += ['-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono']
     ai = len(layers) + 1
-    if teacher_list: args += ['-f', 'concat', '-safe', '0', '-i', str(teacher_list)]
+    if chars is None: chars = [(teacher_list, TX, TY)] if teacher_list else []
+    for cl, _, _ in chars: args += ['-f', 'concat', '-safe', '0', '-i', str(cl)]
+    nch = len(chars)
     media_idx = None; is_video = False
     if media:
         is_video = media.suffix.lower() in VIDEO_EXT
-        media_idx = ai + (2 if teacher_list else 1)
+        media_idx = ai + 1 + nch
         args += (['-stream_loop', '-1', '-i', str(media)] if is_video else ['-loop', '1', '-framerate', str(FPS), '-i', str(media)])
     out_t = max(0.5, dur - 0.45)
+    dec_idx = None
+    if deco:
+        dec_idx = (media_idx + 1) if media_idx is not None else ai + 1 + nch
+        for k in ('shimmer', 'bar', 'bubble'): args += ['-loop', '1', '-framerate', str(FPS), '-i', str(deco[k])]
+    EX = f'140*pow(clip((t-{out_t:.2f})/0.4,0,1),2)'   # দৃশ্য শেষে বাঁ দিকে সরে যাওয়া
     g = []; prev = '0:v'
     rows = sum(1 for n, *_ in layers if n.startswith('row'))
     for i, (n, lp, x, y, hole) in enumerate(layers, 1):
-        T, d, xe, ye = anim(n, x, y, stype, rows)
-        g.append(f'[{i}:v]format=rgba,fade=t=in:st={T}:d={d}:alpha=1,fade=t=out:st={out_t:.2f}:d=0.4:alpha=1[l{i}]')
+        if kspec and n in kspec and n != '__groups':
+            from PIL import Image as _I
+            w, h = _I.open(lp).size
+            pre, xe, ye, en = kanim(kspec[n], x, y, w, h, t_off)
+            ts, te = 0.25, out_t; grp = kspec.get('__groups') or [0]
+            m_ = re.match(r'c(\d+)_', n)
+            if m_ and reveal:
+                gi = int(m_.group(1))
+                if gi > 0 and grp[gi] < len(reveal): ts = max(0.25, reveal[grp[gi]] - 0.15)
+                if gi + 1 < len(grp) and grp[gi + 1] < len(reveal): te = max(ts + 0.4, reveal[grp[gi + 1]] - 0.15)
+            g.append(f'[{i}:v]format=rgba{pre},fade=t=in:st={ts:.2f}:d={0.5 if ts <= 0.25 else 0.35}:alpha=1,fade=t=out:st={te:.2f}:d={0.4 if te >= out_t else 0.35}:alpha=1[l{i}]')
+            if ANIM: xe = f'({xe})-{EX}'
+            g.append(f"[{prev}][l{i}]overlay=x='{xe}':y='{ye}':eval=frame" + (f":enable='{en}'" if en else '') + f"[v{i}]")
+            prev = f'v{i}'; continue
+        if n[:1] in 'uq' and n[1:].isdigit() and reveal:
+            k = int(n[1:]); T = reveal[k]; nxt = reveal[k + 1] if k + 1 < len(reveal) else None
+            fx = f'fade=t=in:st={T}:d=0.3:alpha=1,' + (f'fade=t=out:st={max(T + 0.3, nxt - 0.25):.2f}:d=0.25:alpha=1' if nxt else f'fade=t=out:st={out_t:.2f}:d=0.4:alpha=1')
+            g.append(f'[{i}:v]format=rgba,{fx}[l{i}]')
+            g.append(f"[{prev}][l{i}]overlay=x={x}:y='{y}+12*pow(1-clip((t-{T})/0.3,0,1),3)':eval=frame[v{i}]")
+            prev = f'v{i}'; continue
+        if n.startswith('w') and reveal:
+            k = int(n.strip('w*')); T = reveal[k]; d = 0.35
+            nxt = reveal[k + 1] if k + 1 < len(reveal) else out_t - 0.5
+            xe, ye = f'{x}', f'{y}+18*pow(1-clip((t-{T})/{d},0,1),3)'
+            if n.endswith('*'):
+                fx = f'fade=t=in:st={T}:d={d}:alpha=1,fade=t=out:st={max(T + d, nxt):.2f}:d=0.45:alpha=1'
+            else:
+                fx = f'fade=t=in:st={T}:d={d}:alpha=1,fade=t=out:st={out_t:.2f}:d=0.4:alpha=1'
+            g.append(f'[{i}:v]format=rgba,{fx}[l{i}]')
+        else:
+            T, d, xe, ye = anim(n, x, y, stype, rows)
+            rot = ''
+            if ANIM and n in ('pic', 'endpic', 'ovpic'):
+                rot = f",rotate='0.045*sin(2*PI*(t+{t_off:.2f})/4.6)':c=none:ow=rotw(0.05):oh=roth(0.05)"
+            g.append(f'[{i}:v]format=rgba{rot},fade=t=in:st={T}:d={d}:alpha=1,fade=t=out:st={out_t:.2f}:d=0.4:alpha=1[l{i}]')
+        if ANIM: xe = f'({xe})-{EX}'
         g.append(f"[{prev}][l{i}]overlay=x='{xe}':y='{ye}':eval=frame[v{i}]")
         prev = f'v{i}'
         if n == 'mframe' and hole and media_idx is not None:
@@ -407,15 +715,58 @@ def render_clip(ff, base, layers, stype, audio, dur, out, teacher_list=None, t_o
             g.append(f'{src},format=rgba,fade=t=in:st={T}:d={d}:alpha=1,fade=t=out:st={out_t:.2f}:d=0.4:alpha=1[med]')
             g.append(f"[{prev}][med]overlay=x='{mxe}':y='{mye}':eval=frame[vm]")
             prev = 'vm'
-    if teacher_list:
-        g.append(f'[{ai+1}:v]fps={FPS},format=rgba[tch]')
-        g.append(f"[{prev}][tch]overlay=x={TX}:y='{TY}+3*sin(2*PI*(t+{t_off:.2f})/3.2)':eval=frame[vt]")
-        prev = 'vt'
+    if deco:
+        di = dec_idx; to = f'{t_off:.2f}'
+        g.append(f"[{prev}][{di}:v]overlay=x='mod((t+{to})*430,3400)-700':y=0:eval=frame[vs]")          # শিরোনাম-পট্টিতে আলোর ঝিলিক
+        g.append(f"[vs][{di+1}:v]overlay=x='-W+W*min(t/{max(dur - 0.6, 0.5):.2f},1)':y=H-7:eval=frame[vb]")   # কণ্ঠের অগ্রগতি-রেখা
+        prev = 'vb'
+        if nch:
+            g.append(f'[{di+2}:v]split=4[b0][b1][b2][b3]')
+            for j, (bx, sp, ph, amp) in enumerate([(1380, 38, 0, 40), (1560, 52, 420, 55), (1740, 30, 760, 35), (1850, 45, 250, 25)]):
+                sc = [1.0, 0.6, 0.8, 0.45][j]
+                g.append(f'[b{j}]scale=iw*{sc}:-1[bb{j}]')
+                g.append(f"[{prev}][bb{j}]overlay=x='{bx}+{amp}*sin((t+{to})/{1.7+j*0.4})':y='1080-mod((t+{to})*{sp}+{ph},1000)':eval=frame[vu{j}]")
+                prev = f'vu{j}'
+    for j, (cl, cx, cy) in enumerate(chars):
+        g.append(f'[{ai+1+j}:v]fps={FPS},format=rgba[ch{j}]')
+        g.append(f"[{prev}][ch{j}]overlay=x={cx}:y='{cy}+3*sin(2*PI*(t+{t_off:.2f}+{j*1.3})/{3.2+j*0.5})':eval=frame[vc{j}]")
+        prev = f'vc{j}'
     g.append(f'[{prev}]format=yuv420p[v]')
     g.append(f'[{ai}:a]apad,aresample=44100[a]')
     args += ['-filter_complex', ';'.join(g), '-map', '[v]', '-map', '[a]', '-t', f'{dur:.2f}', '-r', str(FPS),
              '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '128k', '-ac', '1', str(out)]
     run_ff(ff, args)
+
+def make_deco(work):
+    """আলোর ঝিলিক, অগ্রগতি-রেখা ও বুদবুদ — একবার তৈরি"""
+    from PIL import Image, ImageDraw
+    sh = Image.new('RGBA', (360, 110), (0, 0, 0, 0)); px = sh.load()
+    for x in range(360):
+        for y in range(110):
+            c = x - 140 + y * 0.6
+            a = max(0.0, 1 - abs(c - 60) / 60.0)
+            px[x, y] = (255, 255, 230, int(70 * a * a))
+    bar = Image.new('RGBA', (W, 7), (202, 138, 4, 255))
+    bub = Image.new('RGBA', (120, 120), (0, 0, 0, 0)); d = ImageDraw.Draw(bub)
+    d.ellipse((4, 4, 116, 116), fill=(255, 255, 255, 46), outline=(255, 255, 255, 110), width=3)
+    d.ellipse((30, 24, 52, 46), fill=(255, 255, 255, 120))
+    out = {}
+    for k, im in (('shimmer', sh), ('bar', bar), ('bubble', bub)):
+        p = work / f'deco_{k}.png'; im.save(p); out[k] = p
+    return out
+
+def reveal_times(s, chunks, speech):
+    """কোন বাক্যাংশ কখন দেখা যাবে — কণ্ঠে সেটি যখন বলা হচ্ছে"""
+    if not chunks: return None
+    nar = s.get('narration', ''); head = s.get('heading', '')
+    pos = nar.find(head[:25]) if head else -1
+    total = max(len(nar), 1); base = pos if pos >= 0 else 0
+    span = len(head) if pos >= 0 else total
+    out = []; acc = 0
+    for c in chunks:
+        out.append(round(0.35 + speech * (base + acc * span / max(len(head), 1)) / total, 2)); acc += len(c) + 1
+    out[0] = min(out[0], 0.6)
+    return out
 
 def concat(ff, clips, out, work):
     lst = work / 'list.txt'
@@ -432,6 +783,12 @@ def main():
     ap.add_argument('--preview', default='', help='কণ্ঠ ছাড়া ছোট প্রিভিউ ভিডিও')
     ap.add_argument('--force', action='store_true', help='সব নতুন করে')
     ap.add_argument('--no-teacher', action='store_true', help='শিক্ষক-চরিত্র ছাড়া ভিডিও')
+    ap.add_argument('--slides', action='store_true', help='আগের মতো সাধারণ (কম অ্যানিমেশনের) ভিডিও')
+    ap.add_argument('--no-conversation', action='store_true', help='শিক্ষার্থী ছাড়া, শুধু শিক্ষক')
+    ap.add_argument('--with-student', action='store_true', help='শিক্ষার্থী-চরিত্রও পর্দায় দেখানো (কথোপকথনসহ)')
+    ap.add_argument('--with-questions', action='store_true', help='শিক্ষার্থীর প্রশ্ন (কণ্ঠে) রাখা')
+    ap.add_argument('--no-topic-cartoon', action='store_true', help='বিষয়ের কার্টুন অ্যানিমেশন ছাড়া (লেখার কার্ড)')
+    ap.add_argument('--cartoon', action='store_true', help='আগের কার্টুন চরিত্র (ডিফল্ট: আধা-রিয়েলিস্টিক)')
     ap.add_argument('--female', default='', help='মহিলা কণ্ঠ: nabanita (ডিফল্ট) বা tanishaa')
     ap.add_argument('--male', default='', help='পুরুষ কণ্ঠ: bashkar (ডিফল্ট) বা pradeep')
     a = ap.parse_args()
@@ -470,9 +827,38 @@ def main():
     profile = tmp / 'browser-profile'
     print('ব্রাউজার:', browser)
 
+    global ANIM, STYLE, CARTOON, SHOW_STUDENT
+    SHOW_STUDENT = a.with_student
+    global DIALOGUE
+    DIALOGUE = a.with_questions or a.with_student
+    CARTOON = not a.no_topic_cartoon
+    ANIM = not a.slides
+    STYLE = 'cartoon' if a.cartoon else 'real'
     teach = not a.no_teacher
     sys.path.insert(0, str(here))
     tframes = prepare_teachers(browser, profile, tmp) if teach else {}
+    conv = teach and not a.no_conversation
+    if conv: tframes = prepare_conv(browser, profile, tmp, tframes)
+
+    def plan(u, tkind):
+        if conv and DIALOGUE: sc, sk = conversation(u, tkind)
+        else: sc, sk = [dict(x, speaker='teacher') for x in u['slides']], None
+        if CARTOON: assign_cartoons(sc)
+        return sc, sk
+
+    def char_tracks(s, i, tkind, skind, levels, work):
+        """শিক্ষক (ও শিক্ষার্থী) — যে কথা বলছে তার মুখ নড়ে, অন্যজন শোনে"""
+        n = len(levels); quiet = [0.0] * n
+        if not conv:
+            return None, [(teacher_track(tframes, tkind, pose_for(s, i), levels, i, work, f's{i}'), TX, TY)]
+        stu = s.get('speaker') == 'student'
+        tp = 'rest' if stu else pose_for(s, i)
+        tl = teacher_track(tframes, tkind, tp, quiet if stu else levels, i, work, f's{i}t')
+        if not SHOW_STUDENT: return None, [(tl, CONV_T[0], CONV_T[1])]
+        sl = teacher_track(tframes, 'st_' + skind, 'raise' if (stu and s['type'] == 'ask' and s['kicker'].endswith('প্রশ্ন')) else 'rest',
+                           levels if stu else quiet, i + 5, work, f's{i}s')
+        if not SHOW_STUDENT: return None, [(tl, CONV_T[0], CONV_T[1])]
+        return None, [(sl, CONV_S[0], CONV_S[1]), (tl, CONV_T[0], CONV_T[1])]
 
     def pose_for(s, i):
         if s['type'] in ('title', 'end'): return 'wave'
@@ -481,13 +867,19 @@ def main():
 
     mdir = here / 'media'
 
-    def build_scene(u, i, s, work):
-        med = find_media(u, i, s, mdir)
-        markup, layers, xc = frame(u, s, i, len(u['slides']), imgdir, teach, bool(med))
+    def build_scene(u, i, s, work, total=None, orig=None):
+        med = find_media(u, orig if orig is not None else i, s, mdir) if s['type'] != 'ask' else None
+        if med and CARTOON and conv and (orig if orig is not None else i) % 2 == 1:
+            import topic_cartoons as K
+            if K.scene(s.get('_ktag') or s.get('image', '')): med = None
+        markup, layers, xc = frame(u, s, i, total or len(u['slides']), imgdir, teach, (media_credit(med, mdir) or True) if med else False, conv)
         hp = work / f's{i}.html'; hp.write_text(tall_page(markup, layers, fontdir, xc), encoding='utf-8')
         png = work / f's{i}_tall.png'; screenshot(browser, hp, png, profile, H * (len(layers) + 1))
+        chunks = list(CHUNKS); KS_OF[i] = dict(KSPEC)
         base, lays = split_layers(png, layers, work, f's{i}')
-        return base, lays, med
+        return base, lays, med, chunks
+
+    if ANIM: DECO['d'] = make_deco(tmp)
 
     def min_dur(s):
         return 3.2 + 0.28 * len(s.get('items', []))
@@ -498,14 +890,17 @@ def main():
             outdir = here / 'preview'; outdir.mkdir(exist_ok=True)
             for u in units:
                 work = tmp / u['file'][:-4]; work.mkdir(exist_ok=True); clips = []; t_acc = 0.0
-                for i, s in enumerate(u['slides']):
-                    base, layers, med = build_scene(u, i, s, work)
-                    dur = min_dur(s) + 0.8; tl = None
+                tkind = 'female' if u['index'] % 2 == 0 else 'male'
+                scenes, skind = plan(u, tkind); oi = -1
+                for i, s in enumerate(scenes):
+                    if s['type'] != 'ask': oi += 1
+                    base, layers, med, chunks = build_scene(u, i, s, work, len(scenes), oi)
+                    dur = max(min_dur(s), 1.2 + 0.055 * len(s.get('narration', ''))) if ANIM else min_dur(s) + 0.8; chars = None
                     if teach:
                         nf = int(dur * FPS) + 2
-                        tl = teacher_track(tframes, 'female' if u['index'] % 2 == 0 else 'male', pose_for(s, i), fake_levels(nf, int((dur - 1.0) * FPS), i), i, work, f's{i}')
-                    c = work / f'c{i}.mp4'; render_clip(ff, base, layers, s['type'], None, dur, c, tl, t_acc, med); clips.append(c); t_acc += dur
-                    print(f'  দৃশ্য {i+1}/{len(u["slides"])} ✔', flush=True)
+                        _, chars = char_tracks(s, i, tkind, skind, fake_levels(nf, int((dur - 1.0) * FPS), i), work)
+                    c = work / f'c{i}.mp4'; render_clip(ff, base, layers, s['type'], None, dur, c, None, t_acc, med, reveal_times(s, chunks, dur - 0.9), DECO.get('d'), chars or [], dict(KS_OF.get(i, {}))); clips.append(c); t_acc += dur
+                    print(f'  দৃশ্য {i+1}/{len(scenes)} ✔', flush=True)
                 out = outdir / f'{u["file"][:-4]}_preview.mp4'; concat(ff, clips, out, work)
                 print('✔ প্রিভিউ:', out)
             return
@@ -525,10 +920,10 @@ def main():
                 return VOICES[first if u['index'] % 2 == 0 else second]
             return VOICES.get(a.voice, a.voice)
 
-        async def tts(text, voice, path):
+        async def tts(text, voice, path, pitch=None):
             for attempt in range(3):
                 try:
-                    await edge_tts.Communicate(text, voice, rate=a.rate, pitch=PITCH.get(voice, '+0Hz')).save(str(path)); return
+                    await edge_tts.Communicate(text, voice, rate=a.rate, pitch=pitch or PITCH.get(voice, '+0Hz')).save(str(path)); return
                 except Exception:
                     if attempt == 2: raise
                     await asyncio.sleep(3)
@@ -541,25 +936,32 @@ def main():
                 voice = voice_for(u)
                 meds = [find_media(u, i, sl, mdir) for i, sl in enumerate(u['slides'])]
                 msig = '|'.join(f'{m.name}:{m.stat().st_size}:{int(m.stat().st_mtime)}' for m in meds if m)
-                stamp = ('teacher3|' if teach else 'motion2|') + voice + '|' + hashlib.md5((json.dumps(u['slides'], ensure_ascii=False) + a.rate + PITCH.get(voice, '') + msig).encode('utf-8')).hexdigest()[:12]
+                tkind = 'female' if voice == VOICES['female'] else 'male'
+                scenes, skind = plan(u, tkind)
+                sv = STUDENT.get(skind) if skind else None
+                sv = sv if (conv and DIALOGUE) else None
+                stamp = STYLE + '3' + ('|kart3' if CARTOON else '') + ('|stu' if SHOW_STUDENT else '') + '|' + ('conv1|' + '|'.join(sv) + '|' if sv else 'solo|') + ('anim4|' if ANIM else '') + ('teacher3|' if teach else 'motion2|') + voice + '|' + hashlib.md5((json.dumps(u['slides'], ensure_ascii=False) + a.rate + PITCH.get(voice, '') + msig).encode('utf-8')).hexdigest()[:12]
                 key = u['folder'] + '/' + u['file']
-                tag = f"[{n}/{len(units)}] {key} ({'মহিলা' if voice == VOICES['female'] else 'পুরুষ' if voice == VOICES['male'] else voice}, {len(u['slides'])}টি দৃশ্য)"
+                tag = f"[{n}/{len(units)}] {key} ({'মহিলা' if voice == VOICES['female'] else 'পুরুষ' if voice == VOICES['male'] else voice} শিক্ষক{', শিক্ষার্থী: ' + ('মেয়ে' if skind == 'female' else 'ছেলে') if conv else ''}, {len(scenes)}টি দৃশ্য)"
                 if out.exists() and out.stat().st_size > 0 and not a.force and rec.get(key) == stamp:
                     print(tag, '— আগে থেকেই আছে, বাদ দেওয়া হলো'); skip += 1
                 else:
                     print(tag, '... তৈরি হচ্ছে', flush=True)
                     try:
                         work = tmp / u['file'][:-4]; work.mkdir(exist_ok=True); clips = []; t_acc = 0.0
-                        kind = 'female' if voice == VOICES['female'] else 'male'
-                        for i, s in enumerate(u['slides']):
-                            base, layers, med = build_scene(u, i, s, work)
-                            mp3 = work / f's{i}.mp3'; await tts(s['narration'], voice, mp3)
-                            dur = max(media_duration(ff, mp3) + 0.9, min_dur(s)); tl = None
+                        oi = -1
+                        for i, s in enumerate(scenes):
+                            if s['type'] != 'ask': oi += 1
+                            base, layers, med, chunks = build_scene(u, i, s, work, len(scenes), oi)
+                            mp3 = work / f's{i}.mp3'
+                            if s.get('speaker') == 'student' and sv: await tts(s['narration'], sv[0], mp3, sv[1])
+                            else: await tts(s['narration'], voice, mp3)
+                            dur = max(media_duration(ff, mp3) + (0.6 if s['type'] == 'ask' else 0.9), 2.2 if s['type'] == 'ask' else min_dur(s)); chars = None
                             if teach:
                                 nf = int(dur * FPS) + 2
-                                tl = teacher_track(tframes, kind, pose_for(s, i), audio_levels(ff, mp3, nf), i, work, f's{i}')
-                            c = work / f'c{i}.mp4'; render_clip(ff, base, layers, s['type'], mp3, dur, c, tl, t_acc, med); clips.append(c); t_acc += dur
-                            print(f'    দৃশ্য {i+1}/{len(u["slides"])} ✔', flush=True)
+                                _, chars = char_tracks(s, i, tkind, skind, audio_levels(ff, mp3, nf), work)
+                            c = work / f'c{i}.mp4'; render_clip(ff, base, layers, s['type'], mp3, dur, c, None, t_acc, med, reveal_times(s, chunks, dur - 0.9), DECO.get('d'), chars or [], dict(KS_OF.get(i, {}))); clips.append(c); t_acc += dur
+                            print(f'    দৃশ্য {i+1}/{len(scenes)} ✔', flush=True)
                         part = work / 'out.mp4'; concat(ff, clips, part, work)
                         shutil.move(str(part), str(out)); shutil.rmtree(work, ignore_errors=True)
                         rec[key] = stamp; rec_path.write_text(json.dumps(rec, ensure_ascii=False, indent=0), encoding='utf-8')
